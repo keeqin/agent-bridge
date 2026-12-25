@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Environment / secrets
+.env
+
+# Runtime state
+.telecode/
+.telecodex/
+telecode.log
+telecodex.log
+logs/
+
+# Runtime workspace (Docker mount)
+workspace/
+
+# Agent tooling (local dev only)
+agent-tools/
+
+# Local working notes (never published)
+docs-internal/
+
+# macOS
+.DS_Store
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Test coverage
+coverage/
+
+
+# Local backups of the old bridge
+/backups/

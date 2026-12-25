@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.telecode</string>
+  <key>ProgramArguments</key>
+  <array><string>/Users/me/codex-telegram-bridge/launchd/start.sh</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>TELECODE_REPO_DIR</key><string>/Users/me/codex-telegram-bridge</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/Users/me/codex-telegram-bridge/telecode.log</string>
+  <key>StandardErrorPath</key><string>/Users/me/codex-telegram-bridge/telecode.log</string>
+</dict>
+</plist>

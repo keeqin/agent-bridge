@@ -50,7 +50,6 @@ import { agentSessionStatePath, JsonAgentSessionStore } from "./agent-session-st
 import {
   cleanSessionTitle,
   deriveSessionTitle,
-  formatSessionLabel,
   renderHelpMessage,
   renderWelcomeFirstTime,
   renderWelcomeReturning,
@@ -67,7 +66,7 @@ import {
   type ClaudeQueuedPromptKind,
 } from "./claude-prompt-queue.js";
 import { createCodexSession, type CodexSessionRuntime } from "./codex-backend.js";
-import { checkAuthStatus, clearAuthCache, startLogin, startLogout } from "./codex-auth.js";
+import { checkAuthStatus, startLogin, startLogout } from "./codex-auth.js";
 import {
   findLaunchProfile,
   formatLaunchProfileBehavior,
@@ -111,7 +110,6 @@ import { findTranscript } from "./providers/claude-transcript.js";
 import type {
   AgentPermissionDecision,
   AgentPermissionRequest,
-  AgentProviderEvent,
   AgentProviderKind,
   AgentSessionDescriptor,
 } from "./providers/types.js";
@@ -146,7 +144,6 @@ export const PROGRESS_EDIT_BUDGET_CHARS = 3500;
 const NARRATION_IDLE_FLUSH_MS = 1500;
 const TYPING_INTERVAL_MS = 4500;
 const TOOL_OUTPUT_PREVIEW_LIMIT = 500;
-const STREAMING_PREVIEW_LIMIT = 3800;
 const STREAM_MESSAGE_TARGET = 1200;
 const FORMATTED_CHUNK_TARGET = 3600;
 const MAX_AUDIO_FILE_SIZE = 25 * 1024 * 1024;
@@ -1614,8 +1611,6 @@ export function createBot(config: TeleCodeConfig, registry: SessionRegistry): Te
     let finalAnswerText = "";
     let sentResponseText = false;
     let responseMessageId: number | undefined;
-    let responseMessagePromise: Promise<void> | undefined;
-    let lastRenderedText = "";
     let lastEditAt = Date.now();
     let flushTimer: NodeJS.Timeout | undefined;
     let progressTimer: NodeJS.Timeout | undefined;
@@ -1795,21 +1790,6 @@ export function createBot(config: TeleCodeConfig, registry: SessionRegistry): Te
       return parts;
     };
 
-    const buildFooterText = (): string => {
-      const usageLine =
-        config.showTurnTokenUsage && lastTurnUsage ? formatTurnUsageLine(lastTurnUsage) : "";
-
-      if (toolVerbosity === "summary") {
-        return usageLine;
-      }
-
-      if (toolVerbosity === "all") {
-        return usageLine;
-      }
-
-      return "";
-    };
-
     const buildFinalResponseText = (text: string): string => {
       const trimmedText = text.trim();
       const usageLine =
@@ -1830,39 +1810,6 @@ export function createBot(config: TeleCodeConfig, registry: SessionRegistry): Te
       }
 
       return trimmedText;
-    };
-
-    const ensureResponseMessage = async (): Promise<void> => {
-      if (!isCodexForeground()) {
-        return;
-      }
-      if (responseMessageId) {
-        return;
-      }
-      if (responseMessagePromise) {
-        await responseMessagePromise;
-        return;
-      }
-
-      responseMessagePromise = (async () => {
-        stopTyping();
-        const placeholder = renderMarkdownChunkWithinLimit("Working...");
-        const message = await sendTextMessage(bot.api, chatId, placeholder.text, {
-          parseMode: placeholder.parseMode,
-          fallbackText: placeholder.fallbackText,
-          replyMarkup: abortKeyboard,
-          messageThreadId,
-        });
-        responseMessageId = message.message_id;
-        lastRenderedText = placeholder.text;
-        lastEditAt = Date.now();
-      })();
-
-      try {
-        await responseMessagePromise;
-      } finally {
-        responseMessagePromise = undefined;
-      }
     };
 
     const flushResponse = async (force = false): Promise<void> => {
@@ -1996,7 +1943,6 @@ export function createBot(config: TeleCodeConfig, registry: SessionRegistry): Te
           });
         }
         lastProgressText = rendered.text;
-        lastRenderedText = rendered.text;
         lastProgressEditAt = Date.now();
         lastEditAt = lastProgressEditAt;
       } finally {
@@ -2172,14 +2118,6 @@ export function createBot(config: TeleCodeConfig, registry: SessionRegistry): Te
       stopTyping();
       clearFlushTimer();
       clearProgressTimer();
-      if (responseMessagePromise) {
-        try {
-          await responseMessagePromise;
-        } catch {
-          // If the initial send failed, we will fall back to sending the final response below.
-        }
-      }
-
       await deliverPendingProgressBeforeFinal();
 
       const finalSourceText = finalAnswerText.trim() ? finalAnswerText : pendingStreamText;
@@ -2517,14 +2455,6 @@ export function createBot(config: TeleCodeConfig, registry: SessionRegistry): Te
       stopTyping();
       clearFlushTimer();
       clearProgressTimer();
-      if (responseMessagePromise) {
-        try {
-          await responseMessagePromise;
-        } catch {
-          // Ignore; we will send an error message below.
-        }
-      }
-
       if (finalized) {
         console.error("Codex prompt error after finalization:", formatError(error));
       } else {
@@ -5462,7 +5392,7 @@ export function createBot(config: TeleCodeConfig, registry: SessionRegistry): Te
         }
       }
 
-      const info = await session.forkThread();
+      await session.forkThread();
       if (rollbackCount > 0) {
         await session.rollbackThread?.(rollbackCount);
       }
@@ -9287,14 +9217,6 @@ function findPreferredSplitIndex(text: string, maxLength: number): number {
   return Math.max(1, maxLength);
 }
 
-function buildStreamingPreview(text: string): string {
-  if (text.length <= STREAMING_PREVIEW_LIMIT) {
-    return text;
-  }
-
-  return `${text.slice(0, STREAMING_PREVIEW_LIMIT)}\n\n… streaming (preview truncated)`;
-}
-
 function appendWithCap(base: string, addition: string, cap: number): string {
   const combined = `${base}${addition}`;
   return combined.length <= cap ? combined : combined.slice(-cap);
@@ -9953,14 +9875,6 @@ function formatSelectedProviderSessionLabel(picks: ProviderSessionPick[], select
   return `#${picks.indexOf(selected) + 1}, ${formatProviderDisplayName(selected.provider)}`;
 }
 
-function formatUnifiedSessionLine(index: number, session: AgentSessionRecord, selectedSessionId?: string): string {
-  const selected = session.id === selectedSessionId ? " selected" : "";
-  const running = session.currentJobId ? ` job ${session.currentJobId.slice(0, 8)}` : "";
-  const providerSession = session.providerSessionId ? ` provider ${session.providerSessionId.slice(0, 8)}` : "";
-  const label = session.displayName ?? session.provider;
-  return `${index}. ${session.provider} ${session.status}${selected}${running} - ${label}${providerSession} - ${getWorkspaceShortName(session.workspace)}`;
-}
-
 function formatProviderSessionPickLine(index: number, pick: ProviderSessionPick, selectedSessionId?: string): string {
   const selected = providerSessionPickAgentId(pick) === selectedSessionId ? ", selected" : "";
   const running = pick.status === "running" ? ", running" : "";
@@ -9981,10 +9895,6 @@ function formatProviderSessionSelectionMessage(session: AgentSessionRecord, list
   ];
 
   return lines.join("\n");
-}
-
-function shortSessionLabel(sessionId: string): string {
-  return sessionId.slice(0, 8);
 }
 
 function formatProviderDisplayName(provider: AgentProviderKind): string {
